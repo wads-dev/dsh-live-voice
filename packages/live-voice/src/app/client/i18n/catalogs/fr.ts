@@ -508,7 +508,7 @@ const fr: LiveVoiceTranslation = {
   'dsh-live-voice.settings.autoEnd.enabled': 'Terminer automatiquement la capture vocale',
   'dsh-live-voice.settings.autoEnd.ended': 'Session vocale terminée pour inactivité.',
   'dsh-live-voice.settings.autoEnd.help':
-    'Arrête toutes les sources sans texte reconnu. Un nouveau texte ou Continuer à écouter réinitialise le délai. Si l’option de pause pendant la réponse est activée, l’arrêt automatique est suspendu pendant la génération d’une réponse par l’assistant, puis le compte à rebours reprend. Les durées sont en minutes ; le préavis doit être positif et ne pas dépasser 50 % du total. Pas de sourdine automatique. Une reconnaissance bloquée peut retarder la fermeture de 30 secondes au maximum.',
+    'Arrête toutes les sources sans texte reconnu. Un nouveau texte ou Continuer à écouter réinitialise le délai. Si l’option de pause pendant la réponse est activée, l’arrêt automatique est suspendu pendant que l’assistant répond ou exécute des outils, puis le compte à rebours reprend. Les durées sont en minutes ; le préavis doit être positif et ne pas dépasser 50 % du total. Pas de sourdine automatique. Le délai est aussi suspendu pendant que vous parlez, pendant la transcription et pendant que l’assistant parle ; une activité qui ne produit jamais de texte cesse de le suspendre après 10 minutes.',
   'dsh-live-voice.settings.autoEnd.minutes': 'Arrêter après inactivité (minutes)',
   'dsh-live-voice.settings.autoEnd.pauseWhileResponding': 'Suspendre l’arrêt automatique pendant que l’assistant génère une réponse',
   'dsh-live-voice.settings.autoEnd.restart': 'Redémarrer',

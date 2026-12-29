@@ -2143,3 +2143,50 @@ test('cancelling a waiting speech run closes the wait without fabricating playba
   );
   assert.ok(!events.some((e) => e.kind === 'assistant-start'));
 });
+
+test('withdrawing an announcement reopens speaker-gated capture and keeps other speech', async () => {
+  const f = fixture({ mode: 'speaker' });
+  let suspended = false;
+  Object.defineProperty(f.recognition, 'captureSuspended', { get: () => suspended });
+  f.recognition.suspendCapture = async () => (suspended = true);
+  f.recognition.resumeCapture = async () => {
+    suspended = false;
+    return true;
+  };
+  await f.coordinator.startConversation();
+  void f.coordinator.play('Ending soon.', 'notice', true);
+  await turn();
+  assert.equal(suspended, true);
+  await f.coordinator.cancelAnnouncement('other');
+  assert.equal(f.coordinator.snapshot.speaking, true);
+  await f.coordinator.cancelAnnouncement('notice');
+  assert.equal(f.coordinator.snapshot.speaking, false);
+  assert.equal(suspended, false, 'the user can be heard again');
+
+  void f.coordinator.play('Ending soon.', 'notice-2', true);
+  await turn();
+  f.coordinator.observeMessage('reply', 'The assistant answer.', { complete: true });
+  await f.coordinator.cancelAnnouncement('notice-2');
+  await turn();
+  assert.equal(f.spoken.at(-1).text, 'The assistant answer.');
+  await f.coordinator.dispose();
+});
+
+test('an announcement whose synthesis failed is not left paused or replayed later', async () => {
+  const f = fixture({ mode: 'headphones' });
+  await f.coordinator.startConversation();
+  void f.coordinator.play('Ending soon.', 'notice', true);
+  await turn();
+  f.spoken.at(-1).reject(new Error('unsupported voice'));
+  await turn();
+  await turn();
+  assert.equal(f.coordinator.queue.length, 1);
+  await f.coordinator.cancelAnnouncement('notice');
+  assert.equal(f.coordinator.queue.length, 0);
+  assert.equal(f.coordinator.snapshot.paused, false);
+  assert.equal(f.coordinator.snapshot.error, null);
+  f.coordinator.observeMessage('reply', 'The assistant answer.', { complete: true });
+  await turn();
+  assert.equal(f.spoken.at(-1).text, 'The assistant answer.');
+  await f.coordinator.dispose();
+});

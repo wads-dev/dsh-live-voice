@@ -26,6 +26,18 @@ export function assistantMessages(snapshot) {
     })
     .sort((a, b) => a.turn - b.turn || a.step - b.step);
 }
+/**
+ * The assistant is still working on its response: a step is streaming, or a tool it called has not
+ * returned. A settled step alone does not mean the response is over.
+ */
+export function assistantResponding(snapshot) {
+  return [...(snapshot?.nodes?.values?.() || [])].some((node) =>
+    node.kind === 'assistant-step' || node.kind === 'assistant'
+      ? node.visibility !== 'hidden' && node.data?.status === 'running'
+      : // DSH adds `kind` to a tool root only when it carries the result.
+        node.kind === 'tool-call' && !!node.data?.root && !('kind' in node.data.root),
+  );
+}
 /** Read one prompt from a pending structured question request. */
 export function pendingQuestionSpeech(interaction, index = 0) {
   if (!interaction || interaction.kind !== 'question' || !Array.isArray(interaction.questions))

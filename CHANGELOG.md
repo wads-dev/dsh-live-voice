@@ -19,6 +19,20 @@ Roadmap only — not implemented or released. Scope and delivery timing may chan
 
 Upcoming changes will be recorded here.
 
+## [0.8.3] - 2026-12-29
+
+### Improvements
+
+- Confirm compatibility with DeepSeek Harness v0.4.0-rc.1.
+
+### Fixes
+
+- Never announce, count down or end a voice session when the microphone is not running: after a failed or stopped input, a disconnected device, or a conversation left in another chat. A microphone left paused in another chat is now released silently after the inactivity time.
+- Never announce or end the session while you are speaking, while your speech is still being transcribed, while the assistant is speaking, or while its tools are running.
+- Stop repeating the inactivity warning, and never ending, when the browser slows down timers in a background tab.
+- Silence the spoken inactivity warning as soon as you speak, continue or stop voice, even if it was still being synthesized. A failed warning no longer blocks later assistant speech or plays afterwards, and its own echo no longer counts as you speaking.
+- Reopen the microphone in Speakers mode when an assistant message being read is interrupted or rewritten.
+
 ## [0.8.2] - 2026-11-20
 
 ### Features

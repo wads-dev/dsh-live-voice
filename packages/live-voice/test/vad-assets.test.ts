@@ -211,10 +211,12 @@ test(
       fetchRoutes: new Map(),
       interceptors: new Map(),
       trustedHosts: [],
-      ctx: { get: () => undefined },
-      operator: {},
-      browserAuth: {
-        isAuthenticated: (request: any) => request.headers.get('cookie') === 'fixture=valid',
+      owner: { get: () => undefined },
+      authentication: {
+        authenticate: (request: any) =>
+          request.headers.get('cookie') === 'fixture=valid'
+            ? { peer: { principal: { kind: 'owner' } } }
+            : { rejection: 401 },
       },
     });
     const owner = { effect: (callback: () => () => unknown) => callback() };
@@ -235,7 +237,7 @@ test(
         const result = service.admit(request);
         return 'rejection' in result
           ? new Response(null, { status: result.rejection })
-          : handler.fetch(request);
+          : handler.fetch(request, result.peer);
       }
       const url = 'http://localhost:3080' + base + 'vad.worker.js';
       assert.equal(

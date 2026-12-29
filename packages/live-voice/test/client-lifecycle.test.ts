@@ -1971,3 +1971,176 @@ test('global inactivity warns, accepts continuation and ends microphone and meet
   await act(async () => document.querySelector('.dlv-inactivity-notice button').click());
   assert.ok(f.calls.some(([kind]) => kind === 'conversation'));
 });
+
+/** Drive the application's own inactivity interval; everything else stays real. */
+async function inactivityFixture(t, options) {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 1000 });
+  const f = await fixture(t, options);
+  // The speaking view animates its meter and captions; jsdom has no animation frames here.
+  window.requestAnimationFrame = () => 0;
+  window.cancelAnimationFrame = () => {};
+  const view = (id) =>
+    f.render(
+      h(
+        React.Fragment,
+        { key: id },
+        h(f.Buttons, { ...f.props(id), key: 'b' + id }),
+        h(f.Dock, { ...f.props(id), key: 'd' + id }),
+      ),
+    );
+  await view('a');
+  const spoken = [];
+  const watch = (c) => {
+    t.mock.method(c, 'play', async (text) => {
+      spoken.push(text);
+    });
+    return c;
+  };
+  const c = watch(f.controllers.find((value) => !value.disposed));
+  return {
+    ...f,
+    c,
+    spoken,
+    view,
+    watch,
+    notice: () => document.querySelector('.dlv-inactivity-notice'),
+    ended: () => f.calls.filter(([name]) => name === 'end').length,
+    advance: async (seconds) => {
+      for (let i = 0; i < seconds; i++) await act(async () => t.mock.timers.tick(1000));
+    },
+  };
+}
+
+test('inactivity stays silent when the conversation is on but the microphone is not running', async (t) => {
+  const f = await inactivityFixture(t);
+  // Exhausted input recovery leaves the conversation preference on with capture closed.
+  await act(async () => f.c.patch({ conversation: true, listening: false }));
+  await f.advance(900);
+  assert.deepEqual(f.spoken, []);
+  assert.equal(f.notice(), null);
+  assert.equal(f.ended(), 0);
+});
+
+test('inactivity stays silent after the microphone device disappears', async (t) => {
+  const f = await inactivityFixture(t);
+  f.c.meter.stream = { getAudioTracks: () => [{ readyState: 'ended' }], getTracks: () => [] };
+  await act(async () => f.c.patch({ conversation: true, listening: true }));
+  await f.advance(900);
+  assert.deepEqual(f.spoken, []);
+  assert.equal(f.notice(), null);
+});
+
+test('a microphone parked in another chat never warns and is released silently', async (t) => {
+  const f = await inactivityFixture(t);
+  f.c.recognition.pauseForNavigation = async () => true;
+  await act(async () => f.c.patch({ conversation: true, listening: true }));
+  await f.view('b');
+  const b = f.watch(f.controllers.at(-1));
+  assert.notEqual(b, f.c);
+  await f.advance(200);
+  assert.equal(f.c.getSnapshot().conversation, true, 'a short visit keeps the parked input');
+  f.calls.length = 0;
+  await f.advance(700);
+  assert.deepEqual(f.spoken, []);
+  assert.equal(f.notice(), null);
+  assert.equal(f.c.getSnapshot().conversation, false);
+  assert.ok(f.calls.some(([name, controller]) => name === 'stop' && controller === f.c));
+});
+
+test('inactivity never warns or ends while the user is speaking or being transcribed', async (t) => {
+  const f = await inactivityFixture(t);
+  await act(async () => f.c.patch({ conversation: true, listening: true }));
+  await f.advance(200);
+  await act(async () => f.c.patch({ recognizing: true, inputSpeechActive: true }));
+  await f.advance(200);
+  await act(async () =>
+    f.c.patch({
+      recognizing: false,
+      inputSpeechActive: false,
+      pendingTranscriptions: 1,
+      pendingTranscriptionRequests: 1,
+    }),
+  );
+  await f.advance(200);
+  assert.deepEqual(f.spoken, []);
+  assert.equal(f.notice(), null);
+  assert.equal(f.ended(), 0);
+});
+
+test('inactivity waits while the assistant is speaking or one of its tools is running', async (t) => {
+  const f = await inactivityFixture(t);
+  await act(async () => f.c.patch({ conversation: true, listening: true, speaking: true }));
+  await f.advance(400);
+  await act(async () => {
+    f.c.patch({ speaking: false });
+    f.chatStore('a').setSnapshot({
+      nodes: new Map([['tool', { kind: 'tool-call', data: { root: { phase: 'start' } } }]]),
+    });
+  });
+  await f.advance(400);
+  assert.deepEqual(f.spoken, []);
+  assert.equal(f.ended(), 0);
+  await act(async () =>
+    f.chatStore('a').setSnapshot({
+      nodes: new Map([['tool', { kind: 'tool-call', data: { root: { kind: 'tool-result' } } }]]),
+    }),
+  );
+  await f.advance(241);
+  assert.equal(f.spoken.length, 1);
+});
+
+test('timers throttled in a background tab speak one warning and then end', async (t) => {
+  const ticks = [];
+  const real = globalThis.setInterval;
+  t.mock.method(globalThis, 'setInterval', (callback, delay, ...rest) => {
+    if (delay !== 500) return real(callback, delay, ...rest);
+    ticks.push(callback);
+    return 0;
+  });
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const f = await fixture(t);
+  await f.render(h(React.Fragment, null, h(f.Buttons, f.props('a')), h(f.Dock, f.props('a'))));
+  const c = f.controllers.find((value) => !value.disposed);
+  const spoken = [];
+  t.mock.method(c, 'play', async (text) => spoken.push(text));
+  t.mock.method(c, 'endConversation', async () =>
+    c.patch({ conversation: false, listening: false }),
+  );
+  await act(async () => c.patch({ conversation: true, listening: true }));
+  assert.equal(ticks.length, 1);
+  for (let minute = 0; minute < 20; minute++)
+    await act(async () => {
+      t.mock.timers.tick(60000);
+      ticks[0]();
+    });
+  assert.equal(spoken.length, 1);
+  assert.equal(c.getSnapshot().listening, false);
+});
+
+for (const [name, finish] of [
+  ['stopping the microphone', (c) => c.patch({ conversation: false, listening: false })],
+  ['speaking', (c) => c.composer.onRecognizedText('I am still here')],
+])
+  test(name + ' withdraws the spoken inactivity warning immediately', async (t) => {
+    const f = await inactivityFixture(t);
+    f.c.play.mock.restore();
+    const log = [];
+    f.c.engines[f.c.getSnapshot().settings.engine] = {
+      speak: () => {
+        log.push('speak');
+        return new Promise(() => {});
+      },
+      stop: async () => {
+        log.push('stop');
+      },
+    };
+    f.c.recognition.suspendCapture = async () => true;
+    await act(async () => f.c.patch({ conversation: true, listening: true }));
+    await f.advance(241);
+    assert.deepEqual(log, ['speak']);
+    assert.equal(f.c.getSnapshot().speaking, true);
+    await act(async () => finish(f.c));
+    assert.deepEqual(log, ['speak', 'stop']);
+    assert.equal(f.c.getSnapshot().speaking, false);
+    assert.equal(f.notice(), null);
+  });

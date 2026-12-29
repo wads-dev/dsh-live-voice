@@ -824,7 +824,7 @@ export class VoiceCoordinator {
       if (final) this.navigationResults.push(result);
       return;
     }
-    if (this.composer.onRecognizedText?.(final || interim) === false) return;
+    if (this.composer.onRecognizedText?.(final || interim, !!final) === false) return;
     const recognizing = this.recognition.activityManaged ? this.snapshot.recognizing : !!interim;
     if (
       this.snapshot.speaking &&
@@ -1269,6 +1269,27 @@ export class VoiceCoordinator {
     if (this.snapshot.activeMessageId === id) void this._navigateSpeech();
     this._syncSpeechSegments();
   }
+  /**
+   * Withdraw one spoken notice that is no longer true, whether it is preparing, playing or
+   * waiting for a retry. Other queued speech and its silence delay are preserved.
+   */
+  async cancelAnnouncement(id) {
+    if (this.disposed) return;
+    const active = this.snapshot.speaking && this.snapshot.activeMessageId === id;
+    const queued = this.queue.some((item) => item.id === id);
+    if (!active && !queued) return;
+    this.queue = this.queue.filter((item) => item.id !== id);
+    const removed = this.speechHistory.filter((item) => item.id === id);
+    this.speechHistory = this.speechHistory.filter((item) => item.id !== id);
+    this.speechCursor = Math.min(this.speechCursor, this.speechHistory.length - 1);
+    if (!active && this.snapshot.speaking) {
+      this._syncSpeechSegments();
+      return;
+    }
+    this.patch({ activeMessageId: null, speechText: null });
+    await this._navigateSpeech({ keepDelay: true });
+    for (const item of removed) item.prepared?.dispose?.();
+  }
   activateSpeech() {
     if (this.disposed) return;
     this.speechSuspended = false;
@@ -1327,10 +1348,13 @@ export class VoiceCoordinator {
       if (epoch === this.speechEpoch) this.patch({ error: message(error) });
       return;
     }
+    if (resumeListening) await this._restoreInputAfterSpeech(epoch);
+  }
+  /** Reopen capture that playback had gated, unless newer speech or teardown took over. */
+  async _restoreInputAfterSpeech(epoch) {
     if (
       epoch === this.speechEpoch &&
       !this.disposed &&
-      resumeListening &&
       !this.navigationPaused &&
       this.snapshot.settings.mode === 'speaker' &&
       this._hasSuspendedInputCapture()
@@ -1344,7 +1368,6 @@ export class VoiceCoordinator {
     if (
       epoch === this.speechEpoch &&
       !this.disposed &&
-      resumeListening &&
       !this.snapshot.inputRecovery &&
       this.snapshot.conversation &&
       !this.snapshot.listening &&
@@ -1367,7 +1390,7 @@ export class VoiceCoordinator {
     }
     await this._navigateSpeech();
   }
-  async _navigateSpeech() {
+  async _navigateSpeech({ keepDelay = false } = {}) {
     this._cancelRecovery('speech');
     this._cancelInterruptionResume();
     this.interruptionPausedSpeech = false;
@@ -1376,7 +1399,7 @@ export class VoiceCoordinator {
     ++this.controlEpoch;
     this.speechController?.abort();
     this._cancelAssistantSpeechTimer();
-    this.assistantSpeechNotBefore = 0;
+    if (!keepDelay) this.assistantSpeechNotBefore = 0;
     this.patch({ speaking: false, paused: false, speechLoading: false });
     this._syncSpeechSegments();
     const stopped = this.speechBarrier.then(() => engine?.stop());
@@ -1390,6 +1413,8 @@ export class VoiceCoordinator {
     }
     if (epoch !== this.speechEpoch || this.disposed) return;
     this._drain();
+    // The interrupted run no longer owns this epoch, so it cannot reopen gated capture itself.
+    if (!this.snapshot.speaking) await this._restoreInputAfterSpeech(epoch);
   }
   getSpeechProgress() {
     return this.engines[this.snapshot.speechEngine]?.getPlaybackProgress?.() ?? null;

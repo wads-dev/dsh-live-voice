@@ -500,7 +500,7 @@ const es: LiveVoiceTranslation = {
   'dsh-live-voice.settings.autoEnd.enabled': 'Finalizar la captura de voz automáticamente',
   'dsh-live-voice.settings.autoEnd.ended': 'Sesión de voz finalizada por inactividad.',
   'dsh-live-voice.settings.autoEnd.help':
-    'Finaliza todas las fuentes sin texto reconocido. El texto nuevo o Seguir escuchando reinicia el plazo. Si activas la pausa durante la respuesta, el cierre automático se pausa mientras el asistente genera una respuesta y la cuenta atrás continúa después. Los tiempos están en minutos; el aviso debe ser positivo y como máximo el 50% del total. Sin silencio automático. Un reconocimiento bloqueado puede retrasar el cierre hasta 30 segundos.',
+    'Finaliza todas las fuentes sin texto reconocido. El texto nuevo o Seguir escuchando reinicia el plazo. Si activas la pausa durante la respuesta, el cierre automático se pausa mientras el asistente responde o ejecuta herramientas y la cuenta atrás continúa después. Los tiempos están en minutos; el aviso debe ser positivo y como máximo el 50% del total. Sin silencio automático. El plazo también se pausa mientras hablas, durante la transcripción y mientras habla el asistente; la actividad que nunca produce texto deja de pausarlo a los 10 minutos.',
   'dsh-live-voice.settings.autoEnd.minutes': 'Finalizar tras inactividad (minutos)',
   'dsh-live-voice.settings.autoEnd.pauseWhileResponding': 'Pausar el cierre automático mientras el asistente genera una respuesta',
   'dsh-live-voice.settings.autoEnd.restart': 'Iniciar de nuevo',

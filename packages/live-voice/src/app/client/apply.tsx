@@ -58,6 +58,7 @@ import {
 } from '../../modules/core/diagnostics.js';
 import {
   assistantMessages,
+  assistantResponding,
   addressedTurn,
   latestUserSequence,
   pendingQuestionSpeech,
@@ -96,6 +97,10 @@ export function apply(ctx) {
   // composer should inherit the user's explicit choice to remain in voice mode.
   let voiceModeActive = false;
   let inactivityEnding = false;
+  // The spoken warning belongs to the controller that started it, not to a later composer.
+  let announcement = null;
+  let announcements = 0;
+  const ANNOUNCEMENT_HOLD_MS = 30000;
   const inactivity = new VoiceInactivity({
     warn: (seconds) => {
       const c = meetingEntry?.controller;
@@ -106,9 +111,17 @@ export function apply(ctx) {
       );
       // Do not replace assistant playback or a manually paused speech queue.
       const s = c?.getSnapshot();
-      if (c && !s.speaking && !s.paused && !s.speechRunActive && !c.queue.length)
-        run(c, c.play(text, null, true, { lang }));
+      if (c && !s.speaking && !s.paused && !s.speechRunActive && !c.queue.length) {
+        const id = 'dsh-live-voice:inactivity-warning:' + ++announcements;
+        announcement = { controller: c, id, startedAt: Date.now() };
+        run(c, c.play(text, id, true, { lang }));
+      }
       return text;
+    },
+    cancelWarning: () => {
+      const current = announcement;
+      announcement = null;
+      if (current) run(current.controller, current.controller.cancelAnnouncement(current.id));
     },
     end: () => {
       inactivityEnding = true;
@@ -128,21 +141,89 @@ export function apply(ctx) {
       });
     },
   });
+  const speechUnderway = (s) =>
+    s.recognizing || (s.pendingTranscriptionRequests ?? s.pendingTranscriptions) > 0;
+  /** A conversation preference alone is not capture: the microphone itself must be delivering. */
+  const microphoneLive = (controller) => {
+    if (!controller.getSnapshot().listening) return false;
+    const tracks = controller.meter?.stream?.getAudioTracks?.() ?? [];
+    return !tracks.length || tracks.some((track) => track.readyState !== 'ended');
+  };
+  const audible = (s) => s.speaking && !s.paused;
   const tickInactivity = () => {
     if (disposed || inactivityEnding) return;
-    const inputs = [...controllers.values()].map((entry) => entry.controller.getSnapshot());
-    inputs.push(...[...meeting.inputs.values()].map((input) => input.getSnapshot()));
-    const active =
-      inputs.some((s) => s.conversation || s.starting || s.listening) ||
-      meeting.attendee.getSnapshot().active ||
-      meeting.attendee.getSnapshot().starting;
-    const busy = inputs.some(
-      (s) => s.recognizing || (s.pendingTranscriptionRequests ?? s.pendingTranscriptions) > 0,
+    const settings = preferences.getSnapshot();
+    // A chat left behind keeps its conversation state, but its capture is paused.
+    const sessions = [...controllers.values()].filter(
+      (entry) => !entry.closed && !entry.parkedInput && !entry.controller.navigationPaused,
     );
-    const generating = [...controllers.values()].some((entry) =>
-      assistantMessages(entry.readChat()).some((message) => !message.complete),
+    const shared = [...meeting.inputs.values()].map((input) => input.getSnapshot());
+    const attendee = meeting.attendee.getSnapshot();
+    const live = sessions.filter((entry) => microphoneLive(entry.controller));
+    const capturing = live.length > 0 || attendee.active || shared.some((s) => s.listening);
+    const opening =
+      attendee.starting ||
+      shared.some((s) => s.starting) ||
+      sessions.some(({ controller }) => {
+        const s = controller.getSnapshot();
+        return s.starting || (s.conversation && (audible(s) || s.inputRecovery?.retrying === true));
+      });
+    const speaking =
+      live.some((entry) => speechUnderway(entry.controller.getSnapshot())) ||
+      shared.some(speechUnderway);
+    // A speech engine that never finishes the warning must not keep the session open.
+    const warningStuck =
+      !!announcement &&
+      announcement.controller.getSnapshot().activeMessageId === announcement.id &&
+      Date.now() - announcement.startedAt > ANNOUNCEMENT_HOLD_MS;
+    const playing = sessions.some(({ controller }) => audible(controller.getSnapshot()));
+    // A question waits for the user, so its unfinished tool call is not assistant work.
+    const questions = ctx.uiSession?.pendingInteractions?.getSnapshot?.();
+    const generating = sessions.some(
+      (entry) =>
+        entry.speechAttached &&
+        !questions?.has?.(entry.key) &&
+        assistantResponding(entry.readChat()),
     );
-    inactivity.tick(active, busy, preferences.getSnapshot(), generating);
+    const active = capturing || opening;
+    inactivity.tick(
+      { active, speaking, generating, held: !warningStuck && (playing || !capturing) },
+      settings,
+    );
+    releaseForgottenInputs(active, settings);
+  };
+  let inactivityCheck = false;
+  /** React to speech and to a stop immediately; hidden tabs may tick only once per minute. */
+  const observeInactivity = (s) => {
+    if (!inactivity.active) return;
+    if (s && speechUnderway(s)) inactivity.speechDetected();
+    if (s?.listening || inactivityCheck) return;
+    inactivityCheck = true;
+    // Playback completion reopens gated capture synchronously after its own state change.
+    queueMicrotask(() => {
+      inactivityCheck = false;
+      tickInactivity();
+    });
+  };
+  /**
+   * Capture paused in a chat the user left still holds the microphone device. Release it after the
+   * same period without any live input. Nothing is announced: no voice session is in use.
+   */
+  const releaseForgottenInputs = (active, settings) => {
+    for (const entry of controllers.values()) {
+      if (active || !entry.parkedInput || !settings.autoEndEnabled) {
+        entry.parkedSince = null;
+        continue;
+      }
+      entry.parkedSince ??= Date.now();
+      if (Date.now() - entry.parkedSince < settings.autoEndMinutes * 60000) continue;
+      entry.parkedInput = false;
+      entry.parkedSince = null;
+      voiceModeActive = false;
+      entry.controller.patch({ conversation: false });
+      run(entry.controller, entry.controller.stopListening());
+      if (!entry.refs) retire(entry);
+    }
   };
   let meetingEntry = null;
   let sharedSpeechActive = false;
@@ -150,14 +231,15 @@ export function apply(ctx) {
   const meeting = new MeetingController({
     onActivity: (source, active) => {
       if (source === 'microphone') return;
+      if (active) inactivity.speechDetected();
       if (active) externalSpeaking.add(source);
       else externalSpeaking.delete(source);
       sharedSpeechActive = externalSpeaking.size > 0;
       meetingEntry?.controller.setExternalSpeechActivity(sharedSpeechActive);
       meetingEntry?.controller.refreshDeliveryReadiness();
     },
-    onSpeech: (source, text) => {
-      if (!inactivity.recognized(text || '')) return false;
+    onSpeech: (source, text, final) => {
+      if (!inactivity.recognized(text || '', final)) return false;
       return (
         source === 'microphone' || meetingEntry?.controller.confirmExternalSpeech(text) !== false
       );
@@ -212,15 +294,18 @@ export function apply(ctx) {
   }, meeting.subscribe);
   let updateManager;
   if (typeof ctx.inject === 'function')
-    ctx.inject(['remote', 'remote.pluginManager'], (remoteCtx) => {
-      updateManager = remoteCtx.remote.pluginManager;
-      remoteCtx.effect(
-        () => () => {
-          updateManager = undefined;
-        },
-        'dsh-live-voice: release update manager',
-      );
-    });
+    // DSH 0.4 names associated services with ":" and only temporarily accepts "."; earlier hosts
+    // know only ".". A key the host does not provide simply never activates.
+    for (const key of ['remote:pluginManager', 'remote.pluginManager'])
+      ctx.inject(['remote', key], (remoteCtx) => {
+        updateManager = remoteCtx.remote.pluginManager;
+        remoteCtx.effect(
+          () => () => {
+            updateManager = undefined;
+          },
+          'dsh-live-voice: release update manager',
+        );
+      });
   const isPluginOperationBusy = () => {
     const m = meeting.getSnapshot();
     if (
@@ -257,9 +342,10 @@ export function apply(ctx) {
     manager: () => updateManager,
     isBusy: isPluginOperationBusy,
   });
-  const unsubscribeMeetingDelivery = meeting.subscribe(() =>
-    meetingEntry?.controller.refreshDeliveryReadiness(),
-  );
+  const unsubscribeMeetingDelivery = meeting.subscribe(() => {
+    meetingEntry?.controller.refreshDeliveryReadiness();
+    observeInactivity();
+  });
   ctx.effect(
     () => () => unsubscribeMeetingDelivery(),
     'dsh-live-voice: remove meeting delivery subscription',
@@ -648,7 +734,7 @@ export function apply(ctx) {
       },
       meter,
       composer: {
-        onRecognizedText: (text) => inactivity.recognized(text || ''),
+        onRecognizedText: (text, final) => inactivity.recognized(text || '', final),
         getDraft: () => entry.draft,
         canAutoSend: () =>
           [...meeting.inputs.values()].every(
@@ -746,6 +832,7 @@ export function apply(ctx) {
     entry.unsubscribeVoiceContext = controller.subscribe(() => {
       publishVoiceContext(entry);
       notifyDiagnostics();
+      observeInactivity(controller.getSnapshot());
     });
     notifyDiagnostics();
     publishVoiceContext(entry);

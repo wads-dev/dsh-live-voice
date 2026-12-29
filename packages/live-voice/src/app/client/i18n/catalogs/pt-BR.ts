@@ -493,7 +493,7 @@ const ptBR: LiveVoiceTranslation = {
   'dsh-live-voice.settings.autoEnd.enabled': 'Encerrar captura de voz automaticamente',
   'dsh-live-voice.settings.autoEnd.ended': 'Sessão de voz encerrada por inatividade.',
   'dsh-live-voice.settings.autoEnd.help':
-    'Encerra todas as fontes de entrada após um período sem texto reconhecido. Novo texto ou Continuar ouvindo reinicia a contagem. Com a opção de pausar durante a resposta ativada, o encerramento automático fica pausado enquanto o assistente gera uma resposta, e a contagem regressiva continua depois. Os tempos são em minutos; a antecedência deve ser positiva e no máximo 50% do total. Não há mute automático. Um reconhecimento travado pode adiar o encerramento em até 30 segundos.',
+    'Encerra todas as fontes de entrada após um período sem texto reconhecido. Novo texto ou Continuar ouvindo reinicia a contagem. Com a opção de pausar durante a resposta ativada, o encerramento automático fica pausado enquanto o assistente responde ou executa ferramentas, e a contagem regressiva continua depois. Os tempos são em minutos; a antecedência deve ser positiva e no máximo 50% do total. Não há mute automático. A contagem também pausa enquanto você fala, durante a transcrição e enquanto o assistente fala; atividade que nunca vira texto deixa de pausar após 10 minutos.',
   'dsh-live-voice.settings.autoEnd.minutes': 'Encerrar após inatividade (minutos)',
   'dsh-live-voice.settings.autoEnd.pauseWhileResponding': 'Pausar o encerramento automático enquanto o assistente gera uma resposta',
   'dsh-live-voice.settings.autoEnd.restart': 'Iniciar novamente',

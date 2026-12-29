@@ -306,7 +306,7 @@ export class MeetingController {
             return;
           }
           if (final?.trim()) job.retries = 0;
-          const accepted = this.onSpeech?.(source, final || interim) !== false;
+          const accepted = this.onSpeech?.(source, final || interim, !!final) !== false;
           if (accepted)
             input.onResult({
               final,

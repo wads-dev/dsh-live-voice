@@ -451,7 +451,7 @@ const zh: LiveVoiceTranslation = {
   'dsh-live-voice.settings.autoEnd.enabled': '自动结束语音采集',
   'dsh-live-voice.settings.autoEnd.ended': '语音会话因无活动而结束。',
   'dsh-live-voice.settings.autoEnd.help':
-    '未识别到文字时结束所有输入源。新文字或“继续聆听”会重置计时。启用“回复时暂停”后，助手生成回复期间会暂时暂停自动结束，之后倒计时继续。时间以分钟计；提前提醒时间必须大于零，且不超过总时间的 50%。不会自动静音。识别任务卡住时，结束最多延后 30 秒。',
+    '未识别到文字时结束所有输入源。新文字或“继续聆听”会重置计时。启用“回复时暂停”后，助手回复或运行工具期间会暂时暂停自动结束，之后倒计时继续。时间以分钟计；提前提醒时间必须大于零，且不超过总时间的 50%。不会自动静音。您说话、语音转写以及助手朗读期间也会暂停计时；始终未产生文字的活动在 10 分钟后不再暂停计时。',
   'dsh-live-voice.settings.autoEnd.minutes': '无活动后结束（分钟）',
   'dsh-live-voice.settings.autoEnd.pauseWhileResponding': '助手生成回复时暂停自动结束',
   'dsh-live-voice.settings.autoEnd.restart': '重新开始',
